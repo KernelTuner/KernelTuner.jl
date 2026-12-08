@@ -225,6 +225,7 @@ The plotting functions accept either a cache file or the `results` of `tune_kern
 
 ### Notes
 - The backend is chosen as with [GPUDiscovery.jl](https://github.com/fjwillemsen/GPUDiscovery.jl): the GPU on the machine is used by default, and the CPU backend if there is none. Choose another backend with `compiler_options`, by a GPUDiscovery.jl platform name (`"cuda"`, `"rocm"`, `"oneapi"`, `"metal"` or `"cpu"`, or an alias such as `"amd"`, case insensitive), e.g. `compiler_options=["cpu"]`, or by platform, e.g. `compiler_options=[detect()]` (with `using GPUDiscovery`), or for all tuning runs with the environment variable `GPUDISCOVERY_PLATFORM` (e.g. `"cpu"` or `"cuda"`) or `GPUDiscovery.set_platform!`. On a machine with GPUs of several vendors, one of these is required. 
+- On AMD GPUs, AMDGPU.jl (from version 2.12) uses the ROCm it downloads, which fails to start (reporting "no device found") when the libraries of another ROCm are loaded too. This usually happens when `LD_LIBRARY_PATH` points to a ROCm, e.g. when a ROCm module is loaded on a cluster. Unset `LD_LIBRARY_PATH` before starting Julia, or use the local ROCm instead with `AMDGPU.set_rocm_version!(; local_rocm=true)` (once per environment, then restart Julia).
 - Because the KernelAbstraction mixes arguments and tunable parameters, some argument checking may be skipped. 
 - To have failed kernels error instead of produce warnings, add `raise_errors=True` to `compiler_options`. 
 

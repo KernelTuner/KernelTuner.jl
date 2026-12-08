@@ -61,6 +61,42 @@ function convert_list_options(kwargs)
     return isempty(converted) ? kwargs : merge(NamedTuple(kwargs), converted)
 end
 
+# Julia types as tunable parameter values, e.g. `("T", [Float16, Float32])`. Python cannot hold Julia types, so they are
+# passed through Kernel Tuner by name (e.g. "Float16"). Kernel Tuner's Julia backend looks the name up in the module of
+# the kernel and passes the type itself to the kernel, as `Val(Float16)`; the results map the names back to the types.
+param_to_python(x) = x
+param_to_python(T::Type) = string(T)
+
+# The types per tunable parameter, by name, to convert the names in the results back: Dict(param => Dict(name => type)).
+const TypeParams = Dict{String,Dict{String,Type}}
+
+# `tune_params` with every type replaced by its name, and the `TypeParams` to convert them back. Accepts a vector of
+# `(name, values)` tuples or `name => values` pairs, or a dictionary; returned unchanged when it holds no types.
+function convert_tune_params(tune_params)
+    entries = tune_params isa AbstractDict ? collect(pairs(tune_params)) : collect(tune_params)
+    types = TypeParams()
+    for (name, values) in entries, v in values
+        v isa Type && (get!(Dict{String,Type}, types, string(name))[param_to_python(v)] = v)
+    end
+    isempty(types) && return tune_params, types
+    converted = [(name, Any[param_to_python(v) for v in values]) for (name, values) in entries]
+    if tune_params isa AbstractDict
+        d = empty(tune_params, Any, Any)
+        foreach(((name, values),) -> d[name] = values, converted)
+        return d, types
+    end
+    return converted, types
+end
+
+# Replace the names of types in a configuration from Kernel Tuner by the types.
+function types_from_python!(config::AbstractDict, types::TypeParams)
+    for (name, by_name) in types
+        value = get(config, name, nothing)
+        value isa AbstractString && haskey(by_name, value) && (config[name] = by_name[value])
+    end
+    return config
+end
+
 # Convert a value coming from Python into its Julia counterpart (numbers, strings, arrays, wrapped Julia objects).
 # PythonCall may already have wrapped the value (e.g. as `PyArray` or `PyDict`), so those are handled as well.
 from_python(x::Py) = from_python(pyconvert(Any, x))
@@ -84,20 +120,20 @@ Converts Julia-style user-defined metrics to the ordered Python `dict` that Kern
 Metrics are computed in order, so later metrics can use earlier ones. Use a vector of pairs to keep that order,
 as the order of a `Dict` is not defined.
 """
-function convert_metrics(metrics::Union{AbstractVector{<:Pair},AbstractDict})
+function convert_metrics(metrics::Union{AbstractVector{<:Pair},AbstractDict}, types::TypeParams=TypeParams())
     py_metrics = pydict()
     for (name, metric) in metrics
         if metric isa AbstractString
             py_metrics[string(name)] = metric
         elseif metric isa Base.Callable
-            py_metrics[string(name)] = params -> metric(params_to_julia(params))
+            py_metrics[string(name)] = params -> metric(types_from_python!(params_to_julia(params), types))
         else
             error("Metric \"$name\" should be a string expression or a function, got $(typeof(metric))")
         end
     end
     return py_metrics
 end
-convert_metrics(metrics) = metrics    # already a Python dict (or `nothing`)
+convert_metrics(metrics, types::TypeParams=TypeParams()) = metrics    # already a Python dict (or `nothing`)
 
 # Kernel Tuner stops tuning with a KeyboardInterrupt when it is interrupted (e.g. Ctrl-C or interrupting a notebook cell),
 # which is raised in Julia as an InterruptException, like any other interrupt.
@@ -124,16 +160,35 @@ export tune_kernel
 function tune_kernel(args...; kwargs...)
     args, kwargs = convert_kernel_arguments(args, kwargs)
     kwargs = with_default_lang(args, kwargs, 14)
+    # tunable parameter values that are types, e.g. ("T", [Float16, Float32]), are passed by name (see `param_to_python`)
+    types = TypeParams()
+    if length(args) >= 5
+        tune_params, types = convert_tune_params(args[5])
+        args = (args[1:4]..., tune_params, args[6:end]...)
+    elseif haskey(kwargs, :tune_params)
+        tune_params, types = convert_tune_params(kwargs[:tune_params])
+        kwargs = merge(NamedTuple(kwargs), (tune_params=tune_params,))
+    end
     if haskey(kwargs, :metrics)
-        kwargs = merge(NamedTuple(kwargs), (metrics=convert_metrics(kwargs[:metrics]),))
+        kwargs = merge(NamedTuple(kwargs), (metrics=convert_metrics(kwargs[:metrics], types),))
     end
     results, env = call_kernel_tuner(kt[].tune_kernel, args...; kwargs...)
-    return Dict{String,Any}[params_to_julia(r) for r in results], params_to_julia(env)
+    return Dict{String,Any}[types_from_python!(params_to_julia(r), types) for r in results], params_to_julia(env)
 end
 
 export run_kernel
 function run_kernel(args...; kwargs...)
     py_args, py_kwargs = convert_kernel_arguments(args, kwargs)
+    # parameter values that are types are passed by name, as in `tune_kernel`; the container (list of pairs) is kept
+    function to_python_params(params)
+        any(p -> last(p) isa Type, params isa AbstractDict ? pairs(params) : params) || return params
+        return [p isa Pair ? first(p) => param_to_python(last(p)) : (p[1], param_to_python(p[2])) for p in params]
+    end
+    if length(py_args) >= 5
+        py_args = (py_args[1:4]..., to_python_params(py_args[5]), py_args[6:end]...)
+    elseif haskey(py_kwargs, :params)
+        py_kwargs = merge(NamedTuple(py_kwargs), (params=to_python_params(py_kwargs[:params]),))
+    end
     py_kwargs = with_default_lang(py_args, py_kwargs, 9)
     result = call_kernel_tuner(kt[].run_kernel, py_args...; py_kwargs...)
     result_converted = Vector{Any}(undef, length(result))
@@ -159,7 +214,15 @@ function detect_julia_gpu_backends()
 end
 
 export Tunable, AccuracyObserver
+"""
+    Tunable(name, values)
+
+An argument that depends on the value of the tunable parameter `name`: for each configuration, Kernel Tuner passes
+`values[v]` to the kernel, where `v` is the value of `name`. `values` is a dictionary, e.g.
+`Tunable("T", Dict(Float16 => Float16.(A), Float32 => Float32.(A)))` for a parameter `("T", [Float16, Float32])`.
+"""
 function Tunable(name::AbstractString, value)
+    value isa AbstractDict && (value = Dict(param_to_python(k) => v for (k, v) in value))
     return kt[].accuracy.Tunable(name, value)
 end
 

@@ -3,6 +3,7 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
+- Tunable parameter values can be Julia types, e.g. `("T", [Float16, Float32])`, which the kernel receives as `Val(Float16)`; the results contain the types. Other strings are passed to the kernel as Symbols. `Tunable` accepts types as keys. Updated Kernel Tuner dependency.
 
 ## [1.2.0] - 2026-11-25
 - Added visualization of tuning results (heatmaps, tuning progress, time versus energy, live plotting during tuning) as an optional extension that loads with Plots.jl.

@@ -178,6 +178,31 @@ As per [`example.jl`](examples/example.jl) in [examples](examples), the followin
 
 Then run the as follows: `tune_kernel("kernel!",kernelfile.jl", ["BLOCKDIM_X", ], ("BLOCKDIM_X*NUMBLOCKS_X",) , [("BLOCKDIM_X", [16, 32]),("NUMBLOCKS_X", [16, 32])])` 
 
+### Types and names as tunable parameters
+
+Tunable parameters are passed to the kernel as `Val` arguments, and their values can also be Julia types, for example
+to tune the precision. Other strings are passed as Symbols, e.g. `"fast"` as `Val(:fast)`:
+
+```julia
+kernel_code = """
+using KernelAbstractions
+@kernel function scale!(C, @Const(A), ::Val{BX}, ::Val{T}, ::Val{OP}) where {BX, T, OP}
+    i = @index(Global)
+    x = T(A[i])                                  # T is the type, e.g. Float16
+    @inbounds C[i] = OP === :add ? x + x : x * x
+end
+"""
+tune_params = [("block_size_x", [32, 64]), ("T", [Float16, Float32]), ("OP", ["add", "mul"])]
+output = Tunable("T", Dict(T => zeros(T, n) for T in (Float16, Float32)))   # an output array of type T
+results, env = tune_kernel("scale!", kernel_code, (n,), [output, A], tune_params)
+results[1]["T"]   # Float16, the type itself
+```
+
+Kernel Tuner itself is written in Python, which cannot hold Julia types, so types are passed through it by name: in
+Kernel Tuner's output, cache files and restrictions they appear as strings, e.g. `"T == 'Float16'"` as a restriction.
+The name is looked up in the module of the kernel, so a type from a package (such as `BFloat16` from BFloat16s.jl) is
+found when the kernel code has `using BFloat16s`, or when the package is loaded. The results contain the types again.
+
 ### Visualizing results
 
 KernelTuner.jl can plot tuning results once [Plots.jl](https://github.com/JuliaPlots/Plots.jl) is loaded (`using Plots`); Plots is an optional dependency.

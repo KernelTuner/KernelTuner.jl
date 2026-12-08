@@ -141,6 +141,37 @@ end
         @test "best_config" in keys(results[2])
     end
 
+    @testset "Types and names as tunable parameters" begin
+        # types are passed to Kernel Tuner by name, and converted back in the results
+        tp, types = KernelTuner.convert_tune_params([("block_size_x", 32:32:64), ("T", [Float16, Float32])])
+        @test tp == [("block_size_x", Any[32, 64]), ("T", Any["Float16", "Float32"])]
+        @test KernelTuner.types_from_python!(Dict{String,Any}("T" => "Float32", "n" => 1), types) == Dict("T" => Float32, "n" => 1)
+        @test KernelTuner.convert_tune_params([("block_size_x", [32, 64])]) == ([("block_size_x", [32, 64])], KernelTuner.TypeParams())
+        @test first(KernelTuner.convert_tune_params(Dict("T" => [Float64]))) == Dict("T" => Any["Float64"])
+
+        # the kernel receives the types as `Val{T}`, and other strings as `Val{:name}`
+        kernel_code = """
+        using KernelAbstractions
+
+        @kernel function combine!(C, @Const(A), ::Val{BX}, ::Val{T}, ::Val{OP}) where {BX, T, OP}
+            i = @index(Global)
+            x = T(A[i])
+            @inbounds C[i] = OP === :add ? x + x : x * x
+        end
+        """
+        n = 4096
+        a = Float32.(rand(1:8, n))
+        output = Tunable("T", Dict(T => zeros(T, n) for T in (Int32, Float32)))   # an output array of type T
+        tune_params = [("block_size_x", [32, 64]), ("T", [Int32, Float32]), ("OP", ["add"])]
+        results, env = KernelTuner.tune_kernel(
+            "combine!", kernel_code, (n,), [output, a], tune_params;
+            answer=[2 .* a, nothing], compiler_options=compiler_options,
+        )
+        @test length(results) == 4
+        @test Set(r["T"] for r in results) == Set([Int32, Float32])
+        @test all(r -> r["OP"] == "add", results)
+    end
+
     @testset "Interrupts" begin
         # Kernel Tuner stops with a KeyboardInterrupt when interrupted, which is raised as an InterruptException in Julia
         namespace = pydict()

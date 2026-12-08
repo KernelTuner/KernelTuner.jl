@@ -1,5 +1,5 @@
 [pip.deps.kernel-tuner]
-# version = ">=1.6.1"   # for production
-version = "@ git+https://github.com/KernelTuner/kernel_tuner.git@julia" # for CI
+version = ">=1.6.1"   # for production
+# version = "@ git+https://github.com/KernelTuner/kernel_tuner.git@julia" # for CI
 # version = "@ ../kernel_tuner" # for local
 # editable = true

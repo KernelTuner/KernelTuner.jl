@@ -55,6 +55,20 @@ end
         @test ver isa String
     end
 
+    @testset "Backend detection with GPUDiscovery.jl" begin
+        GPUDiscovery = KernelTuner.GPUDiscovery
+        backends = detect_julia_gpu_backends()
+        @test last(backends) == "cpu"
+        @test allunique(backends)
+        # Kernel Tuner detects the backends in the same way
+        @test backends == pyconvert(Vector{String}, pyimport("kernel_tuner.backends.julia").detect_julia_gpu_backends())
+        @test KernelTuner.backend_name.([GPUDiscovery.CUDAPlatform(), GPUDiscovery.ROCmPlatform(), GPUDiscovery.oneAPIPlatform(),
+            GPUDiscovery.MetalPlatform(), GPUDiscovery.CPUPlatform()]) == ["cuda", "rocm", "oneapi", "metal", "cpu"]
+        # a platform can be passed in the compiler options
+        options = KernelTuner.convert_list_options((compiler_options=[GPUDiscovery.MetalPlatform(), "raise_errors=True"],))
+        @test pyconvert(Vector{String}, options.compiler_options) == ["metal", "raise_errors=True"]
+    end
+
     @testset "Run a kernel" begin
         # Defining a simple vector add kernel
         kernel_code = """

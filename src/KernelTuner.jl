@@ -2,6 +2,7 @@ module KernelTuner
 
 using PythonCall
 using CondaPkg
+using GPUDiscovery: GPUDiscovery
 
 # Initialize a global reference for the Python module
 const kt = Ref{Py}(Py(nothing))
@@ -55,6 +56,7 @@ const list_options = (:grid_div_x, :grid_div_y, :grid_div_z, :block_size_names, 
 
 to_python_list(x) = x
 to_python_list(x::Union{AbstractVector,Tuple}) = pylist(Any[to_python_list(v) for v in x])
+to_python_list(p::GPUDiscovery.Platform) = backend_name(p)   # e.g. `compiler_options=[detect()]`
 
 function convert_list_options(kwargs)
     converted = (; (k => to_python_list(v) for (k, v) in pairs(kwargs) if k in list_options)...)
@@ -208,10 +210,23 @@ function run_kernel(args...; kwargs...)
     return result_converted
 end
 
+"""
+    backend_name(p::GPUDiscovery.Platform) -> String
+
+The name of Kernel Tuner's Julia backend for the GPUDiscovery.jl platform `p`, which is the name of the platform:
+"cuda", "rocm", "oneapi", "metal" or "cpu".
+"""
+backend_name(p::GPUDiscovery.Platform) = GPUDiscovery.platform_key(p)
+
 export detect_julia_gpu_backends
-function detect_julia_gpu_backends()
-    return pyconvert(Vector{String}, pyimport("kernel_tuner.backends.julia_helper").detect_julia_gpu_backends())
-end
+"""
+    detect_julia_gpu_backends() -> Vector{String}
+
+The names of the Julia backends available on this machine: those of the GPUs that GPUDiscovery.jl detects
+(`GPUDiscovery.detect_all()`, which loads no GPU package), followed by "cpu", which is always available.
+Kernel Tuner detects the backends in the same way.
+"""
+detect_julia_gpu_backends() = [backend_name.(GPUDiscovery.detect_all()); "cpu"]
 
 export Tunable, AccuracyObserver
 """
@@ -292,19 +307,20 @@ function get_observer(observer_type::AbstractString, args...; kwargs...)
 end
 
 export get_energy_observer_for_backend
-function get_energy_observer_for_backend(backend::Union{AbstractString,Nothing}="default", args...; kwargs...)::Tuple{Any,Vector{String}}
+function get_energy_observer_for_backend(backend::Union{AbstractString,GPUDiscovery.Platform,Nothing}="default", args...; kwargs...)::Tuple{Any,Vector{String}}
     local obs
-    backend = isnothing(backend) ? "DEFAULT" : uppercase(backend)
-    if backend == "DEFAULT"
-        backend = first(detect_julia_gpu_backends())  # the first available backend, CPU if there is no GPU
-    end
+    # a GPUDiscovery.jl platform name or alias (e.g. "cuda", "amd", "metal"); by default the platform chosen with
+    # GPUDiscovery.jl or the single GPU detected, CPU if there is no GPU, as Kernel Tuner does
+    platform = backend isa GPUDiscovery.Platform ? backend :
+               isnothing(backend) || lowercase(backend) == "default" ? GPUDiscovery.detect() : GPUDiscovery.platform(backend)
+    backend = backend_name(platform)
 
     # get the correct observer based on the backend
-    if backend == "METAL"
+    if backend == "metal"
         obs = get_observer("MetalObserver", args...; kwargs...)
-    elseif backend == "AMDGPU" || backend == "AMD" || backend == "ROCM"
+    elseif backend == "rocm"
         obs = get_observer("AMDSMIObserver", args...; kwargs...)
-    elseif backend == "CUDA"
+    elseif backend == "cuda"
         if length(args) == 0 && !haskey(kwargs, :observables)
             # set default observables if none are provided
             args = [["power_readings", "nvml_power", "nvml_energy", "core_freq", "mem_freq", "temperature"]]

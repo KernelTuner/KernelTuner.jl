@@ -4,6 +4,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 - Tunable parameter values can be Julia types, e.g. `("T", [Float16, Float32])`, which the kernel receives as `Val(Float16)`; the results contain the types. Other strings are passed to the kernel as Symbols. `Tunable` accepts types as keys. Updated Kernel Tuner dependency.
+- GPUs are detected with GPUDiscovery.jl, as in Kernel Tuner, so that the platform can be chosen with the environment variable `GPUDISCOVERY_PLATFORM` or `GPUDiscovery.set_platform!`. `compiler_options` and `get_energy_observer_for_backend` accept a GPUDiscovery.jl platform, e.g. `compiler_options=[detect()]`. `get_energy_observer_for_backend()` errors instead of picking one when GPUs of several vendors are found. The backends are named as the GPUDiscovery.jl platforms ("cuda", "rocm", "oneapi", "metal", "cpu"), also by `detect_julia_gpu_backends`; `compiler_options` and `get_energy_observer_for_backend` accept these, the GPUDiscovery.jl aliases and the old names.
 
 ## [1.2.0] - 2026-11-25
 - Added visualization of tuning results (heatmaps, tuning progress, time versus energy, live plotting during tuning) as an optional extension that loads with Plots.jl.

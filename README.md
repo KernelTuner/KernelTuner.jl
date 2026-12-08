@@ -222,7 +222,7 @@ plot_tuning_heatmap(results, "block_size_x", "work_per_thread")
 The plotting functions accept either a cache file or the `results` of `tune_kernel`, and return the plot. Without Plots, `read_tuning_cache(cachefile)` returns the tunable parameter names and the configurations evaluated so far (also during tuning), and `pareto_front(a, b)` the Pareto-optimal points.
 
 ### Notes
-- The CPU backend is always available, but not selected by default. On devices with GPU backends, the GPU backend is selected by default. To use the CPU backend, you must pass `compiler_options=["CPU"]`. 
+- The backend is chosen as with [GPUDiscovery.jl](https://github.com/fjwillemsen/GPUDiscovery.jl): the GPU on the machine is used by default, and the CPU backend if there is none. Choose another backend with `compiler_options`, by a GPUDiscovery.jl platform name (`"cuda"`, `"rocm"`, `"oneapi"`, `"metal"` or `"cpu"`, or an alias such as `"amd"`, case insensitive), e.g. `compiler_options=["cpu"]`, or by platform, e.g. `compiler_options=[detect()]` (with `using GPUDiscovery`), or for all tuning runs with the environment variable `GPUDISCOVERY_PLATFORM` (e.g. `"cpu"` or `"cuda"`) or `GPUDiscovery.set_platform!`. On a machine with GPUs of several vendors, one of these is required. 
 - Because the KernelAbstraction mixes arguments and tunable parameters, some argument checking may be skipped. 
 - To have failed kernels error instead of produce warnings, add `raise_errors=True` to `compiler_options`. 
 

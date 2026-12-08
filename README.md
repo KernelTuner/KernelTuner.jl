@@ -167,6 +167,8 @@ See the [Kernel Tuner documentation](https://kerneltuner.github.io/kernel_tuner/
 
 Place any tunable parameters as final arguments in the kernel using the syntax: `::Val{TILE} = Val(16)`: see [`matmulkernel.jl`](examples/matmulkernel.jl) in [examples](examples). This ensures Kernel Tuner works while being minimally invasive and allows your kernel to be ran separately as well. 
 
+As when you launch a KernelAbstractions kernel yourself, the kernel runs for an `ndrange` of the problem size: Kernel Tuner computes the number of workgroups from the problem size and the block size, and KernelAbstractions skips the work items of the last workgroups beyond the problem size. A kernel therefore needs no bounds check for those, as long as `problem_size` and `grid_div_x/y/z` describe the work items it needs. For example, with `grid_div_x=("block_size_x", "work_per_thread")` the `ndrange` is the problem size divided by `work_per_thread`. A kernel defined with `@kernel unsafe_indices=true` runs all work items of every workgroup, and must check its index itself: on the CPU backend, writing outside an array corrupts Julia's memory, after which Julia aborts with `GC error (probable corruption)`.
+
 ### Input parameters
 
 As per [`example.jl`](examples/example.jl) in [examples](examples), the following input parameters need to be passed to `tune_kernel`:

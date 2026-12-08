@@ -8,9 +8,10 @@ on:
       - 'docs/**'
       - 'examples/**'
       - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/CI.yml'
+      - '.github/workflows/CD.yml'
       - '.github/workflows/TagBot.yml'
       - '.gitignore'
+      - 'CHANGELOG.md'
       - 'LICENSE'
       - 'README.md'
   pull_request:
@@ -20,9 +21,10 @@ on:
       - 'docs/**'
       - 'examples/**'
       - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/CI.yml'
+      - '.github/workflows/CD.yml'
       - '.github/workflows/TagBot.yml'
       - '.gitignore'
+      - 'CHANGELOG.md'
       - 'LICENSE'
       - 'README.md'
 jobs:

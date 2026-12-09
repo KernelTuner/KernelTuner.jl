@@ -6,6 +6,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Tunable parameter values can be Julia types, e.g. `("T", [Float16, Float32])`, which the kernel receives as `Val(Float16)`; the results contain the types. Other strings are passed to the kernel as Symbols. `Tunable` accepts types as keys. Updated Kernel Tuner dependency.
 - GPUs are detected with GPUDiscovery.jl, as in Kernel Tuner, so that the platform can be chosen with the environment variable `GPUDISCOVERY_PLATFORM` or `GPUDiscovery.set_platform!`. `compiler_options` and `get_energy_observer_for_backend` accept a GPUDiscovery.jl platform, e.g. `compiler_options=[detect()]`. `get_energy_observer_for_backend()` errors instead of picking one when GPUs of several vendors are found. The backends are named as the GPUDiscovery.jl platforms ("cuda", "rocm", "oneapi", "metal", "cpu"), also by `detect_julia_gpu_backends`; `compiler_options` and `get_energy_observer_for_backend` accept these, the GPUDiscovery.jl aliases and the old names.
 - Documented that AMDGPU.jl fails to start when `LD_LIBRARY_PATH` points to a ROCm (e.g. set by a ROCm module), and how to avoid it.
+- Failed configurations have the name of their error as `"__error__"` (e.g. `"InvalidConfig"`) instead of an empty string, and `env["best_config"]` holds types as types, like the results.
+- `restrictions` can be Julia functions that receive the configuration as a `Dict{String,Any}`, `objectives` (tuning for several objectives) is supported as a vector of pairs, and `strategy_options` can be a dictionary. A `Dict` as `tune_params` is refused with an explanation, as it has no order.
+- `get_energy_observer_for_backend` also returns `energy_key`, the name of the energy in the results.
+- Added `get_cell_by_tag`, for a kernel that is defined in a notebook cell, and `forward_python_output`, which shows what Kernel Tuner prints while it is tuning and is called automatically in a Jupyter notebook.
 
 ## [1.2.0] - 2026-11-25
 - Added visualization of tuning results (heatmaps, tuning progress, time versus energy, live plotting during tuning) as an optional extension that loads with Plots.jl.

@@ -161,7 +161,9 @@ end
         @test tp == [("block_size_x", Any[32, 64]), ("T", Any["Float16", "Float32"])]
         @test KernelTuner.types_from_python!(Dict{String,Any}("T" => "Float32", "n" => 1), types) == Dict("T" => Float32, "n" => 1)
         @test KernelTuner.convert_tune_params([("block_size_x", [32, 64])]) == ([("block_size_x", [32, 64])], KernelTuner.TypeParams())
-        @test first(KernelTuner.convert_tune_params(Dict("T" => [Float64]))) == Dict("T" => Any["Float64"])
+        # a Dict has no order, while the tunable parameters are passed to the kernel in order
+        @test_throws ArgumentError KernelTuner.convert_tune_params(Dict("T" => [Float64]))
+        @test_throws ArgumentError KernelTuner.tune_kernel("k!", "", (1,), [], Dict("block_size_x" => [32]))
 
         # the kernel receives the types as `Val{T}`, and other strings as `Val{:name}`
         kernel_code = """
@@ -184,6 +186,85 @@ end
         @test length(results) == 4
         @test Set(r["T"] for r in results) == Set([Int32, Float32])
         @test all(r -> r["OP"] == "add", results)
+        # the best configuration holds the type as well, not its name
+        @test env["best_config"]["T"] in (Int32, Float32)
+        @test KernelTuner.best_config_types!(Dict{String,Any}("best_config" => Any[Dict{String,Any}("T" => "Int32")]), types) ==
+              Dict("best_config" => [Dict("T" => "Int32")])   # "T" has no Int32 in `types` above, so it is left as is
+        @test KernelTuner.best_config_types!(Dict{String,Any}("best_config" => Any[Dict{String,Any}("T" => "Float16")]), types) ==
+              Dict("best_config" => [Dict("T" => Float16)])   # the configurations on a Pareto front
+
+        # a Julia function as restriction receives the configuration, with the types
+        results, _ = KernelTuner.tune_kernel(
+            "combine!", kernel_code, (n,), [output, a], tune_params;
+            restrictions=["block_size_x >= 32", p -> p["T"] === Float32 && p["block_size_x"] == 64], compiler_options=compiler_options,
+        )
+        @test [(r["block_size_x"], r["T"]) for r in results] == [(64, Float32)]
+    end
+
+    @testset "Julia-native options" begin
+        # failed configurations are marked with the name of the error, as in the cache file
+        util = pyimport("kernel_tuner.util")
+        failed = KernelTuner.params_to_julia(pydict(Dict("block_size_x" => 32, "__error__" => util.InvalidConfig())))
+        @test failed == Dict("block_size_x" => 32, "__error__" => "InvalidConfig")
+        @test KernelTuner.from_python(util.RuntimeFailedConfig()) == "RuntimeFailedConfig"
+        @test KernelTuner.from_python(Py("plain")) == "plain"
+
+        # options given as pairs or as a dictionary
+        @test KernelTuner.name_value_tuples(Dict("max_fevals" => 10)) == [("max_fevals", 10)]
+        @test KernelTuner.name_value_tuples(["time_limit" => 30, ("popsize", 8)]) == [("time_limit", 30), ("popsize", 8)]
+        objectives = KernelTuner.convert_objectives(["time" => false, "GFLOP/J" => true])
+        @test pyisinstance(objectives, pybuiltins.dict)
+        @test pyconvert(Vector{String}, pylist(objectives.keys())) == ["time", "GFLOP/J"]
+        @test pyconvert(Vector{Bool}, pylist(objectives.values())) == [false, true]
+        @test_throws ErrorException KernelTuner.convert_objectives(["time" => "min"])
+
+        # restrictions: strings are kept, Julia functions are called with the configuration by position or by name
+        names = ["block_size_x", "P"]
+        restrictions = KernelTuner.convert_restrictions(["P > 1", p -> p["block_size_x"] > p["P"]], names)
+        @test pyconvert(String, restrictions[0]) == "P > 1"
+        @test pyconvert(Bool, restrictions[1](32, 2)) && !pyconvert(Bool, restrictions[1](2, 32))
+        @test pyconvert(Bool, restrictions[1](; P=2, block_size_x=32))
+        @test pyconvert(Bool, util.check_restrictions(restrictions, pydict(Dict("block_size_x" => 32, "P" => 2)), false))
+        @test !pyconvert(Bool, util.check_restrictions(restrictions, pydict(Dict("block_size_x" => 32, "P" => 1)), false))
+        @test pylen(KernelTuner.convert_restrictions(p -> true, names)) == 1   # a single restriction
+        @test KernelTuner.convert_restrictions(nothing, names) === nothing
+
+        # the name of the energy observable among the observables of an observer
+        @test KernelTuner.energy_observable(["power", "nvml_energy", "temperature"]) == "nvml_energy"
+        @test KernelTuner.energy_observable(["energy"]) == "energy"
+        @test KernelTuner.energy_observable(["power"]) === nothing
+    end
+
+    @testset "Notebook helpers" begin
+        # Python prints through Julia's stdout
+        KernelTuner.forward_python_output()
+        output = mktemp() do path, io
+            redirect_stdout(io) do
+                pyexec("print('printed by Python', flush=True)", pydict())
+            end
+            close(io)
+            read(path, String)
+        end
+        @test output == "printed by Python\n"
+        KernelTuner.forward_python_output(false)
+        @test !pyhasattr(pyimport("sys").stdout, "_kerneltuner_jl")
+
+        # the source of a notebook cell by its tag
+        mktempdir() do dir
+            notebook = joinpath(dir, "notebook.ipynb")
+            write(notebook, """
+            {"cells": [
+              {"cell_type": "markdown", "metadata": {}, "source": ["# Title"]},
+              {"cell_type": "code", "metadata": {"tags": ["kernel", "other"]}, "source": ["@kernel function k!(A)\\n", "    A[1] = \\"x\\"\\n", "end"]},
+              {"cell_type": "code", "metadata": {"tags": ["text"]}, "source": "a = 1"}
+            ], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}
+            """)
+            @test get_cell_by_tag("kernel"; notebook) == "@kernel function k!(A)\n    A[1] = \"x\"\nend"
+            @test get_cell_by_tag("text"; notebook) == "a = 1"
+            @test_throws ErrorException get_cell_by_tag("missing"; notebook)
+            @test_throws ErrorException get_cell_by_tag("kernel"; notebook=joinpath(dir, "missing.ipynb"))
+            @test cd(() -> get_cell_by_tag("text"), dir) == "a = 1"   # the only notebook in the working directory
+        end
     end
 
     @testset "Interrupts" begin

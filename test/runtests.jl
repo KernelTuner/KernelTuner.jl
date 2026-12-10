@@ -258,6 +258,21 @@ end
             """, namespace)
             @test pyconvert(Bool, namespace["raised"])
         end
+        # printing from another Python thread (as alive_progress does) does not deadlock, and shows up in order
+        output = mktemp() do path, io
+            redirect_stdout(io) do
+                pyexec("""
+                import threading, sys
+                t = threading.Thread(target=lambda: print('printed by a thread', flush=True))
+                t.start()
+                t.join()
+                print('printed by the main thread', flush=True)
+                """, pydict())
+            end
+            close(io)
+            read(path, String)
+        end
+        @test output == "printed by a thread\nprinted by the main thread\n"
         KernelTuner.forward_python_output(false)
         @test !pyhasattr(pyimport("sys").stdout, "_kerneltuner_jl")
 
@@ -476,6 +491,74 @@ end
                 @test results[2] isa Dict
                 @test "best_config" in keys(results[2])
             end
+        end
+
+        @testset "Multi-objective tuning with NSGA-II" begin
+            kernel_code = """
+            using KernelAbstractions
+
+            @kernel function vector_add!(C, A, B, n, block_size_x,
+                                ::Val{WORK_PER_THREAD}) where {WORK_PER_THREAD}
+                tid = @index(Global)
+                first_i = (tid - 1) * WORK_PER_THREAD + 1
+
+                for offset in 0:(WORK_PER_THREAD - 1)
+                    i = first_i + offset
+                    if i <= n
+                        @inbounds C[i] = A[i] + B[i]
+                    end
+                end
+            end
+            """
+
+            size = Int32(1000000)
+            rsize = size ÷ 4
+            a = repeat(Float32[1, 2, 3, 4], outer=rsize)
+            b = repeat(Float32[10, 20, 30, 40], outer=rsize)
+            c = zeros(Float32, size)
+            tune_params = [
+                ("block_size_x", [32, 64, 128, 256, 512]),
+                ("work_per_thread", [1, 2, 4, 8]),
+            ]
+            max_fevals = 12
+
+            # with `verbose=true`, pymoo shows a progress bar (alive_progress), which needs the forwarded Python
+            # output to behave like a stream without a file descriptor, as it is in a Jupyter notebook
+            KernelTuner.forward_python_output()
+            results, env = try
+                KernelTuner.tune_kernel(
+                    "vector_add!",
+                    kernel_code,
+                    (size,),
+                    [c, a, b, size],
+                    tune_params,
+                    grid_div_x=["block_size_x", "work_per_thread"],
+                    block_size_names=["block_size_x"],
+                    compiler_options=compiler_options,
+                    strategy="nsga2",
+                    strategy_options=[("max_fevals", max_fevals), ("popsize", 4)],
+                    # a second objective that needs no energy measurements, so that this also runs on the CPU and CI
+                    metrics=["threads" => p -> size ÷ p["work_per_thread"]],
+                    objectives=["time" => false, "threads" => false],
+                    verbose=true,
+                )
+            finally
+                KernelTuner.forward_python_output(false)
+            end
+
+            @test results isa Vector{Dict{String,Any}}
+            @test 0 < length(results) <= max_fevals
+            @test all(r -> haskey(r, "threads") || haskey(r, "__error__"), results)
+            # with several objectives, the best configurations are the Pareto front
+            pareto_front = env["best_config"]
+            @test pareto_front isa AbstractVector
+            @test !isempty(pareto_front)
+            @test all(c -> c isa AbstractDict && haskey(c, "time") && haskey(c, "threads"), pareto_front)
+            # no configuration on the front is dominated by another evaluated configuration
+            valid = filter(r -> haskey(r, "time") && r["time"] isa Real, results)
+            dominates(x, y) = x["time"] <= y["time"] && x["threads"] <= y["threads"] &&
+                              (x["time"] < y["time"] || x["threads"] < y["threads"])
+            @test all(c -> !any(r -> dominates(r, c), valid), pareto_front)
         end
     end
 

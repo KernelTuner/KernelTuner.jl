@@ -27,19 +27,38 @@ function forward_python_output(enable::Bool=true)
     pyhasattr(sys.stdout, "_kerneltuner_jl") && return nothing   # forwarded already
     namespace = pydict()
     pyexec("""
-    import io
+    import io, threading
     class JuliaOutput:
+        # Julia is only called from the main thread (the one Julia runs Python on): calling it from another Python
+        # thread, e.g. the one alive_progress draws pymoo's progress bar with, deadlocks while the main thread waits
+        # in Python. Text from other threads is kept until the main thread writes or flushes.
         encoding = "utf-8"
         errors = "replace"
         _kerneltuner_jl = True
         def __init__(self, write, flush):
             self._write, self._flush = write, flush
+            self._pending, self._lock = [], threading.Lock()
+        def _on_main_thread(self):
+            return threading.current_thread() is threading.main_thread()
+        def _write_pending(self):
+            with self._lock:
+                pending, self._pending = "".join(self._pending), []
+            if pending:
+                self._write(pending)
         def write(self, text):
-            if text:
+            if not text:
+                return 0
+            if self._on_main_thread():
+                self._write_pending()
                 self._write(text)
+            else:
+                with self._lock:
+                    self._pending.append(text)
             return len(text)
         def flush(self):
-            self._flush()
+            if self._on_main_thread():
+                self._write_pending()
+                self._flush()
         def isatty(self):
             return False
         def fileno(self):

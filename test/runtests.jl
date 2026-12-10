@@ -246,6 +246,18 @@ end
             read(path, String)
         end
         @test output == "printed by Python\n"
+        # no file descriptor, but an OSError as libraries such as alive_progress (pymoo's progress bar) expect
+        let namespace = pydict()
+            pyexec("""
+            import sys
+            try:
+                sys.stdout.fileno()
+                raised = False
+            except OSError:
+                raised = True
+            """, namespace)
+            @test pyconvert(Bool, namespace["raised"])
+        end
         KernelTuner.forward_python_output(false)
         @test !pyhasattr(pyimport("sys").stdout, "_kerneltuner_jl")
 

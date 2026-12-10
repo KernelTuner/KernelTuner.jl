@@ -27,6 +27,7 @@ function forward_python_output(enable::Bool=true)
     pyhasattr(sys.stdout, "_kerneltuner_jl") && return nothing   # forwarded already
     namespace = pydict()
     pyexec("""
+    import io
     class JuliaOutput:
         encoding = "utf-8"
         errors = "replace"
@@ -41,6 +42,10 @@ function forward_python_output(enable::Bool=true)
             self._flush()
         def isatty(self):
             return False
+        def fileno(self):
+            # not backed by a file descriptor, like io.StringIO: libraries such as alive_progress (used by pymoo
+            # for its progress bar) call this and expect an OSError when there is none
+            raise io.UnsupportedOperation("fileno")
         def writable(self):
             return True
         def readable(self):

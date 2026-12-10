@@ -5,7 +5,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 ## [1.3.2] - 2026-12-10
-- 
+- Improved compatibility with PyMOO, multi-objective tests
 
 ## [1.3.1] - 2026-12-09
 - Added Python version restriction necessary due to lack of PyMOO wheels for Python 3.15.
